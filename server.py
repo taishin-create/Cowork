@@ -14,6 +14,14 @@ from urllib.parse import urlparse, parse_qs
 PORT = 8787
 STATIC_DIR = Path(__file__).parent / 'src'
 
+# ── Optional pyautogui for desktop control ────────────────────────────────────
+try:
+    import pyautogui
+    pyautogui.FAILSAFE = False
+    _ctrl_available = True
+except ImportError:
+    _ctrl_available = False
+
 # ── In-memory WebRTC signaling store ─────────────────────────────────────────
 _sessions: dict = {}
 _sessions_lock = threading.Lock()
@@ -48,6 +56,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._handle_summarize()
         elif self.path == '/api/signal':
             self._handle_signal_post()
+        elif self.path == '/api/control':
+            self._handle_control()
         else:
             self.send_error(404)
 
@@ -120,6 +130,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if role == 'viewer':
             result['offer'] = sess.get('offer')
             result['hostIce'] = sess.get('hostIce', [])[hi:]
+            result['screenWidth'] = sess.get('screenWidth', 0)
+            result['screenHeight'] = sess.get('screenHeight', 0)
         elif role == 'host':
             result['answer'] = sess.get('answer')
             result['viewerIce'] = sess.get('viewerIce', [])[vi:]
@@ -144,6 +156,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     'answer': None,
                     'hostIce': [],
                     'viewerIce': [],
+                    'screenWidth': body.get('screenWidth', 0),
+                    'screenHeight': body.get('screenHeight', 0),
                 }
             self._json(200, {'code': code})
 
@@ -167,6 +181,40 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         else:
             self._json(400, {'error': f'unknown action: {action}'})
+
+    # ── Desktop control (pyautogui) ───────────────────────────────────────────
+
+    def _handle_control(self):
+        if not _ctrl_available:
+            self._json(503, {'error': 'pyautogui が見つかりません。pip install pyautogui を実行してください。'})
+            return
+
+        length = int(self.headers.get('Content-Length', 0))
+        body = json.loads(self.rfile.read(length))
+        action = body.get('action', '')
+        x = int(body.get('x', 0))
+        y = int(body.get('y', 0))
+
+        try:
+            if action == 'move':
+                pyautogui.moveTo(x, y, duration=0)
+            elif action == 'click':
+                pyautogui.click(x, y)
+            elif action == 'rightclick':
+                pyautogui.rightClick(x, y)
+            elif action == 'dblclick':
+                pyautogui.doubleClick(x, y)
+            elif action == 'scroll':
+                pyautogui.scroll(int(body.get('clicks', 0)), x=x, y=y)
+            elif action == 'key':
+                keys = body.get('keys', [])
+                if keys:
+                    pyautogui.hotkey(*keys)
+            elif action == 'type':
+                pyautogui.typewrite(str(body.get('text', '')), interval=0.02)
+            self._json(200, {'ok': True})
+        except Exception as e:
+            self._json(500, {'error': str(e)})
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 

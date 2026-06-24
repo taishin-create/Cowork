@@ -434,3 +434,11 @@ body { font-family: 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif; back
 
 .btn-sm { padding: 6px 12px; font-size: 12.5px; }
 .text-sm { font-size: 13.5px; }
+
+/* Viewer control bar */
+.rc-viewer-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Touch ripple */
+.rc-ripple { position: absolute; width: 40px; height: 40px; border-radius: 50%; opacity: 0; transform: translate(-50%, -50%) scale(0); pointer-events: none; }
+.rc-ripple-animate { animation: rc-ripple-kf .35s ease-out forwards; }
+@keyframes rc-ripple-kf { 0% { opacity: .7; transform: translate(-50%,-50%) scale(0); } 100% { opacity: 0; transform: translate(-50%,-50%) scale(3); } }

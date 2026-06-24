@@ -15,6 +15,8 @@ export class RemoteSession {
     this.pc = null;
     this.dc = null;
     this.localStream = null;
+    this.screenWidth = 0;  // host screen resolution (sent to viewer)
+    this.screenHeight = 0;
 
     this._pollTimer = null;
     this._hostIceOffset = 0;
@@ -63,7 +65,17 @@ export class RemoteSession {
     const offer = await this.pc.createOffer();
     await this.pc.setLocalDescription(offer);
 
-    const res = await this._post({ action: 'create', offer: offer.sdp });
+    // Capture screen resolution from the video track
+    const trackSettings = this.localStream.getVideoTracks()[0].getSettings();
+    this.screenWidth = trackSettings.width || window.screen.width;
+    this.screenHeight = trackSettings.height || window.screen.height;
+
+    const res = await this._post({
+      action: 'create',
+      offer: offer.sdp,
+      screenWidth: this.screenWidth,
+      screenHeight: this.screenHeight,
+    });
     if (res.error) throw new Error(res.error);
 
     this.code = res.code;
@@ -84,6 +96,9 @@ export class RemoteSession {
     if (!data.offer) {
       throw new Error('セッションが見つかりません。コードを確認してください。');
     }
+
+    this.screenWidth = data.screenWidth || 1920;
+    this.screenHeight = data.screenHeight || 1080;
 
     this._createPeerConnection();
 
@@ -114,12 +129,18 @@ export class RemoteSession {
 
   // ── Control events (viewer → host) ────────────────────────────────────────
 
-  sendPointer(x, y) {
-    this.send({ t: 'ptr', x, y });
+  sendPointer(nx, ny) {
+    this.send({ t: 'ptr', x: nx, y: ny });
   }
 
-  sendClick(x, y, button) {
-    this.send({ t: 'click', x, y, b: button });
+  async sendControl(action, params = {}) {
+    try {
+      await fetch('/api/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...params }),
+      });
+    } catch {}
   }
 
   send(msg) {
