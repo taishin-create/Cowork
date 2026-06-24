@@ -51,6 +51,7 @@ export function renderSidebar(activeEmpId, currentHash) {
   const isGeppoIndex = currentHash === '#/geppo';
   const isGeppoAlerts = currentHash === '#/geppo/alerts';
   const isGeppoTab = currentHash.includes('/geppo');
+  const isRemote = currentHash === '#/remote';
 
   $('sidebar').innerHTML = `
     <div class="sidebar-logo">
@@ -71,6 +72,12 @@ export function renderSidebar(activeEmpId, currentHash) {
       <a href="#/geppo/alerts" class="sidebar-item ${isGeppoAlerts ? 'active' : ''}">
         <span>⚠️ アラート一覧</span>
         ${alertCount > 0 ? `<span class="badge badge-alert">${alertCount}</span>` : ''}
+      </a>
+    </div>
+    <div class="sidebar-section">
+      <div class="sidebar-label">リモート</div>
+      <a href="#/remote" class="sidebar-item ${isRemote ? 'active' : ''}">
+        <span>🖥️ 画面共有</span>
       </a>
     </div>
     <div class="sidebar-section">

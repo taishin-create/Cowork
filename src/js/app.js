@@ -10,6 +10,7 @@ import {
   renderInbox, renderReviewForm, renderSummaryEditor, getSummaryFromEditor,
   renderSettings, renderAddTranscriptModal,
 } from './ui.js';
+import { renderRemotePage } from './remote-ui.js';
 
 // ── Router ────────────────────────────────────────────────────────────────────
 function route() {
@@ -43,6 +44,8 @@ function route() {
     renderReviewForm(id);
   } else if (hash === '#/settings') {
     renderSettings();
+  } else if (hash === '#/remote') {
+    renderRemotePage();
   } else {
     renderInbox();
   }

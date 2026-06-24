@@ -2,23 +2,56 @@
 import http.server
 import json
 import os
+import random
+import string
+import threading
+import time
 import urllib.request
 import urllib.error
 from pathlib import Path
+from urllib.parse import urlparse, parse_qs
 
 PORT = 8787
 STATIC_DIR = Path(__file__).parent / 'src'
+
+# ── In-memory WebRTC signaling store ─────────────────────────────────────────
+_sessions: dict = {}
+_sessions_lock = threading.Lock()
+
+
+def _gen_code(length: int = 6) -> str:
+    return ''.join(random.choices(string.ascii_uppercase + string.digits, k=length))
+
+
+def _cleanup_sessions() -> None:
+    cutoff = time.time() - 7200  # discard sessions older than 2 hours
+    with _sessions_lock:
+        stale = [k for k, v in _sessions.items() if v['created'] < cutoff]
+        for k in stale:
+            del _sessions[k]
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(STATIC_DIR), **kwargs)
 
+    # ── Routing ───────────────────────────────────────────────────────────────
+
+    def do_GET(self):
+        if self.path.startswith('/api/signal'):
+            self._handle_signal_get()
+        else:
+            super().do_GET()
+
     def do_POST(self):
         if self.path == '/api/summarize':
             self._handle_summarize()
+        elif self.path == '/api/signal':
+            self._handle_signal_post()
         else:
             self.send_error(404)
+
+    # ── Summarize (Claude API proxy) ──────────────────────────────────────────
 
     def _handle_summarize(self):
         length = int(self.headers.get('Content-Length', 0))
@@ -26,7 +59,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         api_key = body.get('apiKey', '')
         if not api_key:
-            self._json_error(400, 'APIキーが指定されていません')
+            self._json(400, {'error': 'APIキーが指定されていません'})
             return
 
         payload = json.dumps({
@@ -61,16 +94,92 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 msg = err.get('error', {}).get('message', str(e))
             except Exception:
                 msg = err_body
-            self._json_error(e.code, msg)
+            self._json(e.code, {'error': msg})
         except Exception as e:
-            self._json_error(500, str(e))
+            self._json(500, {'error': str(e)})
 
-    def _json_error(self, code, message):
-        body = json.dumps({'error': message}).encode()
+    # ── Signal GET: poll for offer / answer / ICE ─────────────────────────────
+
+    def _handle_signal_get(self):
+        parsed = urlparse(self.path)
+        params = parse_qs(parsed.query)
+
+        code = params.get('code', [''])[0].upper()
+        role = params.get('role', [''])[0]
+        hi = int(params.get('hi', ['0'])[0])   # hostIce offset already consumed
+        vi = int(params.get('vi', ['0'])[0])   # viewerIce offset already consumed
+
+        with _sessions_lock:
+            sess = _sessions.get(code)
+
+        if not sess:
+            self._json(404, {'error': 'session not found'})
+            return
+
+        result: dict = {}
+        if role == 'viewer':
+            result['offer'] = sess.get('offer')
+            result['hostIce'] = sess.get('hostIce', [])[hi:]
+        elif role == 'host':
+            result['answer'] = sess.get('answer')
+            result['viewerIce'] = sess.get('viewerIce', [])[vi:]
+
+        self._json(200, result)
+
+    # ── Signal POST: create / answer / ice ────────────────────────────────────
+
+    def _handle_signal_post(self):
+        length = int(self.headers.get('Content-Length', 0))
+        body = json.loads(self.rfile.read(length))
+        action = body.get('action', '')
+
+        if action == 'create':
+            offer = body.get('offer', '')
+            code = _gen_code()
+            _cleanup_sessions()
+            with _sessions_lock:
+                _sessions[code] = {
+                    'created': time.time(),
+                    'offer': offer,
+                    'answer': None,
+                    'hostIce': [],
+                    'viewerIce': [],
+                }
+            self._json(200, {'code': code})
+
+        elif action == 'answer':
+            code = body.get('code', '').upper()
+            answer = body.get('answer', '')
+            with _sessions_lock:
+                if code in _sessions:
+                    _sessions[code]['answer'] = answer
+            self._json(200, {'ok': True})
+
+        elif action == 'ice':
+            code = body.get('code', '').upper()
+            role = body.get('role', '')
+            candidate = body.get('candidate')
+            with _sessions_lock:
+                if code in _sessions and candidate:
+                    key = 'hostIce' if role == 'host' else 'viewerIce'
+                    _sessions[code][key].append(candidate)
+            self._json(200, {'ok': True})
+
+        else:
+            self._json(400, {'error': f'unknown action: {action}'})
+
+    # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def _json(self, code: int, data: dict) -> None:
+        body = json.dumps(data).encode()
         self.send_response(code)
         self.send_header('Content-Type', 'application/json')
         self.end_headers()
         self.wfile.write(body)
+
+    # Keep old name for any callers
+    def _json_error(self, code: int, message: str) -> None:
+        self._json(code, {'error': message})
 
     def log_message(self, fmt, *args):
         print(f'[{self.address_string()}] {fmt % args}')
